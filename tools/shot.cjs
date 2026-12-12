@@ -1,0 +1,21 @@
+const { chromium } = require(process.env.PW || 'playwright');
+(async () => {
+  const b = await chromium.launch({ executablePath: '/usr/bin/google-chrome', args: ['--use-angle=swiftshader','--enable-unsafe-swiftshader','--ignore-gpu-blocklist'] });
+  const p = await b.newPage({ viewport: { width: 1280, height: 720 } });
+  const errs = []; p.on('console', m => { if (m.type()==='error') errs.push(m.text()); }); p.on('pageerror', e => errs.push(String(e)));
+  await p.goto('http://localhost:8765/'); await p.waitForTimeout(1500);
+  await p.screenshot({ path: '/tmp/s0.png' });
+  await p.click('#start'); await p.waitForTimeout(300);
+  await p.keyboard.down('ShiftLeft'); await p.waitForTimeout(300);
+  await p.keyboard.press('Digit1'); await p.keyboard.press('KeyK'); await p.waitForTimeout(1200);
+  await p.keyboard.up('ShiftLeft'); await p.waitForTimeout(800);
+  await p.screenshot({ path: '/tmp/s1.png' });
+  await p.keyboard.down('KeyW'); await p.waitForTimeout(3500);
+  const st = await p.evaluate(() => { const c = window.__game.car; return { rpm: c.rpm|0, kmh: c.speedKmh.toFixed(1), gear: c.gear, run: c.running, stalls: c.stalls, x: c.x|0, z: c.z|0 }; });
+  console.log(JSON.stringify(st));
+  await p.screenshot({ path: '/tmp/s2.png' });
+  await p.keyboard.up('KeyW'); await p.keyboard.press('KeyC'); await p.waitForTimeout(500);
+  await p.screenshot({ path: '/tmp/s3.png' });
+  console.log('errors:', errs.slice(0,5));
+  await b.close();
+})();

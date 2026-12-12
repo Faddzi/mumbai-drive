@@ -1,0 +1,15 @@
+import * as THREE from 'three';
+import { buildCarModel, applyDamageLook } from '../src/carModel.js';
+import { CARS } from '../src/cars.js';
+const q = new URLSearchParams(location.search);
+const r = new THREE.WebGLRenderer({ antialias: true }); r.setSize(1000, 500); document.body.appendChild(r.domElement);
+const s = new THREE.Scene(); s.background = new THREE.Color(0xbcc6cf);
+s.add(new THREE.HemisphereLight(0xffffff, 0x666655, 2));
+const m = buildCarModel(CARS[q.get('id') || 'alta'], 0xcc3333);
+if (q.get('dmg')) applyDamageLook(m, { frontBumper: 0.8, bonnet: 0.7 });
+const hide = q.get('hide'); let i = 0; m.traverse(o => { if (o.isMesh) { if (hide && +hide === i) o.visible = false; i++; } });
+s.add(m);
+const c = new THREE.PerspectiveCamera(30, 2, 0.1, 200); c.position.set(9, 2, 4); c.lookAt(0, 0.7, 0.5);
+r.render(s, c); window.done = true;
+const list = []; m.traverse(o => { if (o.isMesh && o.visible) { const b = new THREE.Box3().setFromObject(o); list.push([o.geometry.type, b.min.y.toFixed(2), b.max.y.toFixed(2), b.min.z.toFixed(2), b.max.z.toFixed(2), o.material.color && o.material.color.getHexString()]); } });
+window.list = list;

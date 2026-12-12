@@ -1,0 +1,200 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>Mumbai Drive: learn to drive in South Mumbai</title>
+<meta name="claude:search" content="A 3D driving practice game in the browser set on approximate South Mumbai streets around Fort and Kala Ghoda. Realistic manual clutch and gearbox or automatic, keep-left traffic and signals, a home garage with seven cars from a budget hatchback to a supercar, jobs from an in-game phone, car wear, crash damage and a mechanic's itemised repair quote. Low-poly city with a dashboard, rev counter, minimap and phone touch controls; a learn-to-drive simulator.">
+<style>
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #111; font-family: system-ui, -apple-system, "Segoe UI", sans-serif; color: #eee; -webkit-user-select: none; user-select: none; touch-action: none; }
+  #view { position: fixed; inset: 0; }
+  #hud { position: fixed; inset: 0; pointer-events: none; }
+  #dash { position: absolute; bottom: 14px; left: 50%; transform: translateX(-50%); display: flex; align-items: flex-end; gap: 14px; background: rgba(12,14,18,.72); padding: 8px 16px; border-radius: 14px; }
+  #tacho { width: 150px; height: 110px; }
+  #gearbox { text-align: center; min-width: 70px; }
+  #gear { font-size: 46px; font-weight: 800; line-height: 1; color: #ffb000; }
+  #speed { font-size: 30px; font-weight: 700; line-height: 1.1; }
+  .unit { font-size: 11px; color: #aaa; }
+  #pedals { display: flex; gap: 6px; height: 90px; align-items: flex-end; }
+  #pedals > div { width: 16px; height: 100%; background: rgba(255,255,255,.12); border-radius: 4px; position: relative; overflow: hidden; }
+  #pedals i { position: absolute; bottom: 0; left: 0; right: 0; height: 0; }
+  #pedals .c i { background: #4aa3ff; } #pedals .b i { background: #ff4a4a; } #pedals .a i { background: #3ccf6a; }
+  #pedals .c.bite { box-shadow: 0 0 0 2px #ffb000; }
+  #pedals .c .mark { position: absolute; left: 0; right: 0; height: 2px; background: rgba(255,176,0,.7); bottom: 45%; }
+  #pedals label { position: absolute; bottom: -16px; font-size: 10px; color: #aaa; width: 16px; text-align: center; }
+  #pedalwrap { padding-bottom: 14px; }
+  .ind { font-size: 26px; color: #333; align-self: center; }
+  .ind.on { color: #2bd95b; }
+  #lamps b { display: block; font-size: 10px; margin: 2px 0; } .red { color: #ff5a4a; } .green { color: #46d36a; }
+  #stalls { font-size: 11px; color: #aaa; margin-top: 4px; }
+  #minimap { position: absolute; top: 12px; right: 12px; width: 170px; height: 170px; }
+  #road { position: absolute; top: 188px; right: 12px; width: 170px; text-align: center; font-size: 12px; text-shadow: 0 1px 2px #000; }
+  #coach { position: absolute; top: 14px; left: 50%; transform: translateX(-50%); max-width: min(640px, 70vw); background: rgba(12,14,18,.85); padding: 10px 16px; border-radius: 10px; font-size: 16px; opacity: 0; transition: opacity .25s; text-align: center; }
+  #coach.show { opacity: 1; } #coach.warn { border-left: 4px solid #ff5a4a; }
+  #status { position: absolute; top: 70px; left: 50%; transform: translateX(-50%); max-width: min(640px, 70vw); font-size: 14px; color: #ffd27a; text-shadow: 0 1px 3px #000; text-align: center; }
+  #wallet { position: absolute; top: 12px; left: 12px; background: rgba(12,14,18,.75); padding: 8px 14px; border-radius: 10px; }
+  #money { font-size: 22px; font-weight: 800; color: #7ee08a; } #score { font-size: 12px; color: #ccc; }
+  #toasts { position: absolute; top: 74px; left: 12px; display: flex; flex-direction: column; gap: 6px; max-width: min(420px, 45vw); }
+  .toast { background: rgba(12,14,18,.85); padding: 7px 12px; border-radius: 8px; font-size: 13px; border-left: 4px solid #ccc; transition: opacity .6s; }
+  .toast.good { border-color: #46d36a; } .toast.bad { border-color: #ff5a4a; } .toast.fade { opacity: 0; }
+  #limit { position: absolute; top: 210px; right: 66px; width: 52px; height: 52px; border-radius: 50%; background: #fff; border: 6px solid #d22; color: #111; font-weight: 800; font-size: 19px; display: flex; align-items: center; justify-content: center; }
+  #limit.over { animation: pulse .6s infinite alternate; } @keyframes pulse { to { transform: scale(1.15); } }
+  #sig { position: absolute; top: 210px; right: 128px; display: none; flex-direction: column; gap: 3px; background: #111; padding: 5px; border-radius: 6px; }
+  #sig.show { display: flex; } #sig i { width: 14px; height: 14px; border-radius: 50%; background: #333; }
+  #sig.red .r { background: #ff3020; box-shadow: 0 0 8px #ff3020; } #sig.amber .a { background: #ffa000; box-shadow: 0 0 8px #ffa000; } #sig.green .g { background: #20e070; box-shadow: 0 0 8px #20e070; }
+  body.is-touch #wallet { top: 6px; left: 6px; padding: 4px 10px; } body.is-touch #money { font-size: 16px; }
+  body.is-touch #toasts { top: 52px; left: 84px; max-width: 40vw; } body.is-touch .toast { font-size: 11px; padding: 4px 8px; }
+  body.is-touch #limit { top: 132px; right: 8px; width: 40px; height: 40px; border-width: 4px; font-size: 14px; }
+  body.is-touch #sig { top: 132px; right: 56px; }
+  #menu { position: fixed; inset: 0; background: rgba(8,10,14,.9); display: none; align-items: center; justify-content: center; z-index: 10; overflow: auto; }
+  #menu.show { display: flex; }
+  .panel { max-width: 720px; width: 92vw; padding: 22px 26px; }
+  .panel h1 { margin: 0 0 4px; font-size: 28px; } .panel h1 span { color: #ffb000; }
+  .panel p { color: #bbb; margin: 6px 0 14px; line-height: 1.4; }
+  .opts { display: flex; gap: 18px; flex-wrap: wrap; margin: 10px 0 16px; align-items: center; }
+  select, button { font: inherit; }
+  select { background: #222; color: #eee; border: 1px solid #444; border-radius: 6px; padding: 6px; }
+  #start { background: #ffb000; color: #111; border: 0; border-radius: 10px; padding: 12px 28px; font-size: 18px; font-weight: 700; cursor: pointer; }
+  table.keys { border-collapse: collapse; font-size: 14px; width: 100%; margin: 8px 0 14px; }
+  table.keys td { padding: 3px 8px; border-bottom: 1px solid #2a2a2a; } table.keys td:first-child { color: #ffb000; white-space: nowrap; width: 38%; }
+  .note { font-size: 12px; color: #888; }
+
+  /* touch controls */
+  #touch { display: none; }
+  body.is-touch #touch { display: block; position: fixed; inset: 0; pointer-events: none; z-index: 5; }
+  body.is-touch #dash { bottom: auto; top: 6px; transform: translateX(-50%) scale(.62); transform-origin: top center; }
+  body.is-touch #coach { top: 112px; font-size: 14px; }
+  body.is-touch #status { top: 160px; font-size: 13px; }
+  body.is-touch #minimap { width: 120px; height: 120px; top: 8px; right: 8px; }
+  body.is-touch #road { display: none; }
+  #touch > * { pointer-events: auto; position: absolute; }
+  .t-slider, .t-pedal { background: rgba(255,255,255,.12); border: 2px solid rgba(255,255,255,.35); border-radius: 12px; overflow: hidden; }
+  .t-slider .fill, .t-pedal .fill { position: absolute; left: 0; right: 0; height: 0; }
+  .t-slider span, .t-pedal span { position: absolute; left: 0; right: 0; text-align: center; font-size: 11px; font-weight: 700; color: #fff; top: 6px; }
+  #t-clutch { left: 10px; bottom: 16px; width: 64px; height: 62vh; }
+  #t-clutch .fill { top: 0; background: rgba(74,163,255,.6); }
+  #t-clutch .bite { position: absolute; left: 0; right: 0; top: 40%; height: 35%; border-top: 2px dashed #ffb000; border-bottom: 2px dashed #ffb000; pointer-events: none; }
+  #t-brake { right: 96px; bottom: 16px; width: 74px; height: 44vh; }
+  #t-gas { right: 12px; bottom: 16px; width: 74px; height: 56vh; }
+  #t-brake .fill { bottom: 0; background: rgba(255,74,74,.6); } #t-gas .fill { bottom: 0; background: rgba(60,207,106,.6); }
+  #t-wheel { left: 90px; bottom: 16px; width: 38vh; height: 38vh; max-width: 200px; max-height: 200px; }
+  #t-wheel .rim { width: 100%; height: 100%; border-radius: 50%; border: 12px solid rgba(255,255,255,.45); position: relative; }
+  #t-wheel .spoke { position: absolute; left: 50%; top: 0; width: 8px; height: 50%; margin-left: -4px; background: #ffb000; border-radius: 4px; }
+  #t-gears { right: 190px; bottom: 64px; display: grid; grid-template-columns: repeat(3, 44px); gap: 6px; }
+  #t-gears.auto { grid-template-columns: 44px; }
+  #t-gears button, #t-buttons button { background: rgba(20,22,28,.75); color: #eee; border: 1px solid rgba(255,255,255,.3); border-radius: 8px; height: 40px; font-weight: 700; }
+  #t-gears button.on { background: #ffb000; color: #111; }
+  #t-buttons { left: 50%; transform: translateX(-58%); bottom: 10px; display: flex; gap: 6px; }
+  #t-buttons button { padding: 0 7px; font-size: 11px; height: 38px; } #t-buttons button.on { background: #c33; }
+
+  #job { position: absolute; top: 74px; right: 196px; max-width: min(360px, 34vw); background: rgba(40,30,0,.82); border-left: 4px solid #ffc400; padding: 7px 12px; border-radius: 8px; font-size: 13px; line-height: 1.35; display: none; }
+  #job .red { color: #ff6a5a; font-weight: 700; }
+  #prompt { position: absolute; bottom: 150px; left: 50%; transform: translateX(-50%); background: #ffc400; color: #111; font-weight: 800; padding: 10px 20px; border-radius: 22px; pointer-events: auto; cursor: pointer; display: none; box-shadow: 0 2px 10px rgba(0,0,0,.5); z-index: 6; }
+  #lamps b.amber { color: #ffb000; }
+  body.is-touch #job { top: 52px; right: 136px; font-size: 11px; max-width: 30vw; }
+  body.is-touch #prompt { bottom: auto; top: 46%; }
+  #overlay { position: fixed; inset: 0; background: rgba(6,8,12,.72); display: none; align-items: center; justify-content: center; z-index: 12; }
+  #overlay.show { display: flex; }
+  .ov-box { width: min(860px, 96vw); max-height: 92vh; overflow: auto; background: #15181e; border: 1px solid #2c313a; border-radius: 14px; padding: 14px 18px 18px; }
+  .ov-box.phone { width: min(460px, 96vw); border-radius: 26px; border: 6px solid #2a2d33; }
+  .ov-head { display: flex; align-items: center; gap: 12px; } .ov-head h2 { margin: 0; font-size: 22px; flex: 1; }
+  .ov-money { font-size: 20px; font-weight: 800; color: #7ee08a; }
+  .ov-x { background: none; border: 0; color: #aaa; font-size: 22px; cursor: pointer; }
+  .ov-tabs { display: flex; gap: 6px; margin: 10px 0; } .ov-tabs button { background: #232832; color: #ddd; border: 0; border-radius: 8px; padding: 7px 14px; cursor: pointer; }
+  .ov-tabs button.on { background: #ffb000; color: #111; font-weight: 700; }
+  .ov-body .card { display: flex; gap: 12px; align-items: center; background: #1d2129; border-radius: 10px; padding: 10px 12px; margin: 8px 0; border: 1px solid transparent; }
+  .ov-body .card.sel { border-color: #ffb000; }
+  .ov-body .grow { flex: 1; } .ov-body .col { display: flex; flex-direction: column; gap: 6px; align-items: stretch; min-width: 130px; }
+  .ov-body button { background: #ffb000; color: #111; border: 0; border-radius: 8px; padding: 8px 12px; font-weight: 700; cursor: pointer; }
+  .ov-body button.ghost { background: #2c313a; color: #ddd; } .ov-body button:disabled { background: #333; color: #777; cursor: default; }
+  .ov-body button.big { width: 100%; padding: 12px; font-size: 16px; margin-top: 10px; }
+  .dim { color: #9aa0a8; font-size: 13px; } .blurb { font-size: 13px; color: #c8c8c8; } .why { font-size: 12px; color: #d9b36a; }
+  .warn { color: #ff6a5a; font-size: 12px; font-weight: 700; } .tag { background: #2e7d32; padding: 4px 10px; border-radius: 6px; font-size: 12px; }
+  .price { color: #7ee08a; margin-left: 6px; }
+  .sw { width: 34px; height: 34px; border-radius: 8px; border: 2px solid #444; }
+  .swatches { display: flex; gap: 5px; justify-content: center; } .swatches i { width: 20px; height: 20px; border-radius: 50%; border: 2px solid #444; cursor: pointer; } .swatches i.on { border-color: #ffb000; transform: scale(1.15); }
+  .cbar { display: inline-block; width: 70px; height: 8px; background: #333; border-radius: 4px; overflow: hidden; vertical-align: middle; } .cbar i { display: block; height: 100%; }
+  table.quote { width: 100%; border-collapse: collapse; font-size: 14px; } table.quote td, table.quote th { padding: 7px 6px; border-bottom: 1px solid #2a2f37; text-align: left; vertical-align: top; }
+  table.quote tr.off td { opacity: .55; } table.quote tr.tot td { font-size: 16px; border-bottom: 0; }
+  body.is-touch .ov-box { max-height: 96vh; padding: 8px 12px; } body.is-touch .ov-head h2 { font-size: 17px; } body.is-touch .ov-body .card { padding: 6px 8px; margin: 5px 0; }
+  #minimap { pointer-events: auto; cursor: pointer; }
+  .ov-box.mapbox { width: min(1100px, 98vw); max-height: 96vh; }
+  .mapwrap { display: flex; gap: 12px; align-items: flex-start; } #bigmap { border-radius: 10px; cursor: crosshair; flex: none; }
+  .maplist { flex: 1; min-width: 140px; max-height: 78vh; overflow: auto; display: flex; flex-direction: column; gap: 5px; }
+  .ov-body .maplist button.place { background: #232832; color: #ddd; font-weight: 500; text-align: left; padding: 6px 10px; } .ov-body .maplist button.place.on { background: #ffc400; color: #111; }
+  body.is-touch .maplist button.place { font-size: 11px; padding: 4px 8px; }
+  #rotate { display: none; }
+  @media (orientation: portrait) { body.is-touch #rotate { display: flex; position: fixed; inset: 0; z-index: 20; background: #111; align-items: center; justify-content: center; font-size: 20px; text-align: center; padding: 30px; } }
+</style>
+</head>
+<body>
+<div id="view"></div>
+<div id="hud">
+  <canvas id="minimap" width="200" height="200"></canvas>
+  <div id="limit">50</div>
+  <div id="sig"><i class="r"></i><i class="a"></i><i class="g"></i></div>
+  <div id="wallet"><div id="money">&#8377;5,000</div><div id="score">Driving score 100</div></div>
+  <div id="toasts"></div>
+  <div id="road"></div>
+  <div id="coach"></div>
+  <div id="status"></div>
+  <div id="job"></div>
+  <div id="prompt"></div>
+  <div id="dash">
+    <div id="indL" class="ind">&#9664;</div>
+    <div id="pedalwrap"><div id="pedals">
+      <div class="c"><i></i><div class="mark"></div><label>C</label></div>
+      <div class="b"><i></i><label>B</label></div>
+      <div class="a"><i></i><label>A</label></div>
+    </div></div>
+    <canvas id="tacho" width="150" height="110"></canvas>
+    <div id="gearbox"><div id="gear">N</div><div id="speed">0</div><div class="unit">km/h</div><div id="stalls"></div></div>
+    <div id="lamps"></div>
+    <div id="indR" class="ind">&#9654;</div>
+  </div>
+</div>
+
+<div id="menu"><div class="panel">
+  <h1>Mumbai <span>Drive</span>: real South Mumbai</h1>
+  <p>Learn to drive on the real roads of South Mumbai, from Colaba and Nariman Point up to Girgaon and Mumbai Central (map data © OpenStreetMap contributors). You start at home on Marine Drive with a well-used Maruchi Alta 800. Earn money with jobs from your phone, keep your car serviced, and save up for bigger cars. Stop for people on zebra crossings, slow down for speed breakers, and try the morning rush hour. Indian roads: keep left, steering wheel on the right.</p>
+  <div class="opts">
+    <label>Gearbox <select id="opt-trans"><option value="manual">Manual (clutch + gears)</option><option value="auto">Automatic</option></select></label>
+    <label><input type="checkbox" id="opt-coach"> Learner coach</label>
+    <label>Time <select id="opt-time"><option value="day">Afternoon</option><option value="rush">Morning rush hour</option><option value="night">Night</option></select></label>
+    <label>Weather <select id="opt-weather"><option value="dry">Dry</option><option value="rain">Monsoon rain</option></select></label>
+    <label>Graphics <select id="opt-quality"><option value="high">High (laptop)</option><option value="low">Low (phone, smoother)</option></select></label>
+  </div>
+  <div id="help-keys">
+    <table class="keys">
+      <tr><td>W / Up</td><td>Accelerator (hold Ctrl for gentle)</td></tr>
+      <tr><td>S / Down</td><td>Brake</td></tr>
+      <tr><td>A D / Left Right</td><td>Steer</td></tr>
+      <tr><td>Shift</td><td>Clutch down. Let go and it lifts slowly. Hold Z to pause it at the biting point</td></tr>
+      <tr><td>1 to 6, R, N</td><td>Gears (clutch must be pressed). Comma / full stop shift down / up, or paddles on automatics</td></tr>
+      <tr><td>K</td><td>Ignition key (start / stop engine)</td></tr>
+      <tr><td>Space</td><td>Handbrake</td></tr>
+      <tr><td>Q / E, X</td><td>Left / right indicator, hazards</td></tr>
+      <tr><td>H, L</td><td>Horn, headlights</td></tr>
+      <tr><td>C</td><td>Camera: behind the car or driver's seat</td></tr>
+      <tr><td>P</td><td>Phone: jobs, car health, tow truck, directions</td></tr>
+      <tr><td>F (or click the minimap)</td><td>Full map: click a road or pick a place to get directions</td></tr>
+      <tr><td>G</td><td>Open the garage (stop in the HOME bay) or the mechanic (SERVICE bay)</td></tr>
+      <tr><td>M, T, Esc</td><td>Manual / automatic (if the car has both), coach on/off, this menu</td></tr>
+    </table>
+    <p class="note">Game controller: left stick steers, right trigger accelerates, left trigger brakes, right stick down is the clutch, bumpers change gear, A starts the engine.</p>
+  </div>
+  <div id="help-touch">
+    <p>Turn the phone sideways. Left: <b>clutch slider</b> (drag down to press, slide up slowly through the yellow biting zone) and the <b>steering wheel</b>. Right: <b>brake</b> and <b>accelerator</b> (press higher for more), and the gear buttons. Press <b>KEY</b> to start. Tap the <b>minimap</b> for the full map and directions. <b>PHONE</b> has jobs, car health and the tow truck. When you stop in the HOME or SERVICE bay, a yellow button opens the garage or mechanic.</p>
+  </div>
+  <p><b>Rules of the road:</b> you earn money for clean driving, waiting at red lights and indicating before turns. Jumping a red light, speeding, wrong way on a one-way or not indicating costs points and an e-challan fine. The round sign shows the speed limit.</p>
+  <p><b>Your cars:</b> tyres, brake pads, the clutch, oil and the battery wear out as you drive (faster if you drive roughly or stall a lot). Warning lights show on the dashboard. Crashes damage the part that was hit and change how the car drives; the mechanic gives you an itemised quote with genuine or cheaper local parts. Progress is saved in this browser.</p>
+  <p><b>First drive:</b> press the clutch, select 1st, start the engine, release the handbrake if on, then lift the clutch slowly until the revs dip and the car moves.</p>
+  <button id="start">Start driving</button>
+  <p class="note">Street layout is approximate for now; real OpenStreetMap streets come next. Map data &copy; OpenStreetMap contributors when loaded.</p>
+</div></div>
+<div id="overlay"></div>
+<div id="rotate">Turn your phone sideways to drive.</div>
+<script src="game.js"></script>
+</body>
+</html>
