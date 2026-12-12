@@ -3,7 +3,7 @@
   "version": "1.0.0",
   "description": "Learn to drive in South Mumbai: a browser driving game (Three.js)",
   "scripts": {
-    "build": "esbuild src/main.js --bundle --minify --format=iife --outfile=dist/game.js && cp index.html dist/index.html"
+    "build": "esbuild src/main.js --bundle --minify --format=iife --outfile=game.js"
   },
   "keywords": [],
   "author": "",

@@ -8,7 +8,7 @@ Map data © OpenStreetMap contributors (ODbL).
 
 ```
 npm ci
-npm run build   # outputs dist/index.html + dist/game.js
+npm run build   # rebuilds game.js next to index.html
 ```
 
-Pushing to `main` builds and deploys to GitHub Pages automatically (`.github/workflows/pages.yml`).
+GitHub Pages serves the `main` branch root. When `src/` changes, `.github/workflows/build.yml` rebuilds `game.js` and commits it.

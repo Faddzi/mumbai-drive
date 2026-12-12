@@ -1,0 +1,33 @@
+name: Rebuild game.js
+
+# GitHub Pages serves this repo straight from the main branch (index.html + game.js).
+# When the source in src/ changes, this rebuilds game.js and commits it so the site updates.
+on:
+  push:
+    branches: [main]
+    paths: ['src/**', 'package.json', 'package-lock.json']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - name: Commit game.js if it changed
+        run: |
+          if ! git diff --quiet -- game.js; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add game.js
+            git commit -m "Rebuild game.js"
+            git push
+          fi
