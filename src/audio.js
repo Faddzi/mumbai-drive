@@ -62,10 +62,11 @@ export class Sound {
     if (Math.random() < 0.4) setTimeout(() => this.honk(vol, type), (dur + 0.12) * 1000); // double beep
   }
 
-  tick() {
+  // indicator relay: "tick" when the lamp lights, a lower "tock" when it goes off
+  tick(on = true) {
     if (!this.ctx) return;
     const c = this.ctx, o = c.createOscillator(), g = c.createGain();
-    o.frequency.value = 1800; g.gain.setValueAtTime(0.08, c.currentTime); g.gain.exponentialRampToValueAtTime(0.001, c.currentTime + 0.03);
+    o.frequency.value = on ? 1900 : 1300; g.gain.setValueAtTime(0.16, c.currentTime); g.gain.exponentialRampToValueAtTime(0.001, c.currentTime + 0.03);
     o.connect(g); g.connect(this.master); o.start(); o.stop(c.currentTime + 0.04);
   }
 

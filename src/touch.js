@@ -102,6 +102,14 @@ export class TouchControls {
     }, { passive: false }));
   }
 
+  // light up the indicator buttons: outlined while on, filled on each blink
+  setIndicators(left, right, blink) {
+    for (const [a, on] of [['indL', left], ['indR', right]]) {
+      const b = this.root.querySelector(`button[data-a="${a}"]`);
+      b.classList.toggle('ind-armed', on); b.classList.toggle('ind-on', on && blink);
+    }
+  }
+
   update(dt, car) {
     const sp = this.getSpec() || { ratios: [1, 2, 3, 4, 5] };
     if (this.builtFor !== this.getTransmission() + sp.ratios.length + !!sp.paddles) this.buildGears();

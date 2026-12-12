@@ -145,7 +145,7 @@ export class Hud {
     this.el.bars.a.style.height = (ctl.throttle * 100) + '%';
     this.el.bars.c.parentElement.classList.toggle('bite', car.transmission === 'manual' && car.clutchEngagement > 0.02 && car.clutchEngagement < 0.6);
     this.el.bars.c.parentElement.style.opacity = car.transmission === 'manual' ? 1 : 0.25;
-    const blink = Math.floor(performance.now() / 385) % 2 === 0;
+    const blink = lights.blink ?? Math.floor(performance.now() / 385) % 2 === 0;
     this.el.indL.classList.toggle('on', (lights.indicator === 'left' || lights.hazard) && blink);
     this.el.indR.classList.toggle('on', (lights.indicator === 'right' || lights.hazard) && blink);
     const lamps = [];

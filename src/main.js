@@ -370,8 +370,10 @@ function handleAction(a, ctl) {
   else if (a === 'shiftDown') car.shiftBy(-1, ctl.clutch);
   else if (a === 'indL' || a === 'indR') {
     const side = a === 'indL' ? 'left' : 'right';
-    lights.indicator = lights.indicator === side ? null : side; indicatorTurn = 0;
-  } else if (a === 'hazard') lights.hazard = !lights.hazard;
+    lights.indicator = lights.indicator === side ? null : side; indicatorTurn = 0; blinkStart = performance.now();
+    hud.say(lights.indicator ? `${side === 'left' ? 'Left' : 'Right'} indicator ON: it switches off by itself after the turn` : 'Indicator off', 1.6);
+    sound.tick(true);
+  } else if (a === 'hazard') { lights.hazard = !lights.hazard; blinkStart = performance.now(); hud.say('Hazard lights ' + (lights.hazard ? 'ON' : 'off'), 1.6); sound.tick(true); }
   else if (a === 'lights') lights.head = !lights.head;
   else if (a === 'camera') { camMode = camMode === 'chase' ? 'cockpit' : 'chase'; settings.camera = camMode; save(); }
   else if (a === 'mode') { const m = car.transmission === 'manual' ? 'auto' : 'manual'; car.setTransmission(m); if (car.transmission === m) { settings.transmission = m; transSel.value = m; save(); } }
@@ -386,14 +388,15 @@ function updateCamera(dt) {
   const [fx, fz] = car.forward;
   const cockpit = camMode === 'cockpit', eye = model.userData.eye || { x: -0.36, y: 1.3, z: -0.3 };
   model.userData.cockpit.visible = cockpit;
-  for (const m of model.userData.exterior) m.visible = !cockpit;
+  for (const m of model.userData.exterior) m.visible = true;
+  if (cockpit) for (const m of model.userData.cockpitHide || model.userData.exterior) m.visible = false;
   if (cockpit) {
     // driver sits on the right: car's -x side
     const rx = -fz, rz = fx; // car's right-hand side vector
     const side = -eye.x;
     camera.position.set(car.x + rx * side + fx * eye.z, eye.y, car.z + rz * side + fz * eye.z);
     camera.lookAt(camera.position.x + fx * 10, eye.y - 0.2, camera.position.z + fz * 10);
-    camera.fov = 72; camera.updateProjectionMatrix();
+    camera.fov = 75; camera.updateProjectionMatrix();
     camInit = false;
     return;
   }
@@ -497,7 +500,7 @@ function streetLife(dt) {
 }
 
 // ---- main loop ----
-let last = performance.now(), t = 0, prevHeading = car.heading, squealT = 0;
+let last = performance.now(), t = 0, prevHeading = car.heading, squealT = 0, blinkStart = performance.now();
 const el = { job: document.getElementById('job'), prompt: document.getElementById('prompt') };
 el.prompt.addEventListener('click', () => input.actions.push('garage'));
 const miniEl = document.getElementById('minimap');
@@ -535,15 +538,21 @@ function frame(now) {
     if (cond.wear.brakes < 0.18 && ctl.brake > 0.2 && car.speedKmh > 5 && (squealT -= dt) < 0) { squealT = 1.2; car.emit('squeal'); }
     // indicator self-cancel after turning ~60 degrees and straightening
     if (lights.indicator) {
-      let d = car.heading - prevHeading; indicatorTurn += d;
-      if (Math.abs(indicatorTurn) > 1.0 && Math.abs(car.steerAngle) < 0.05) { lights.indicator = null; }
-      if (Math.floor(t * 2.6) !== Math.floor((t - dt) * 2.6)) sound.tick();
+      let d = car.heading - prevHeading; while (d > Math.PI) d -= 2 * Math.PI; while (d < -Math.PI) d += 2 * Math.PI;
+      indicatorTurn += d;
+      if (Math.abs(indicatorTurn) > 1.0 && Math.abs(car.steerAngle) < 0.05) { lights.indicator = null; hud.say('Indicator switched off after the turn', 1.5); }
     }
     prevHeading = car.heading;
     if (testDrive && (testDrive.t -= dt) <= 0) endTestDrive('Test drive over: the dealer collected the car. You are back home.');
     if (navTarget && Math.hypot(car.x - navTarget.x, car.z - navTarget.z) < 12) { navTarget = null; hud.say('You have arrived.', 2); }
   }
   lights.brake = ctl.brake > 0.05;
+  // indicator flasher: about 90 flashes a minute, with the relay's tick-tock
+  // real time, so the flasher keeps its rhythm even when a slow phone drops frames
+  const blinkNow = (((now - blinkStart) / 1000) % 0.66) < 0.33;
+  if (!paused && (lights.indicator || lights.hazard) && blinkNow !== lights.blink) sound.tick(blinkNow);
+  lights.blink = blinkNow;
+  if (touch) touch.setIndicators(lights.indicator === 'left' || lights.hazard, lights.indicator === 'right' || lights.hazard, blinkNow);
 
   for (const e of car.events) {
     sound.event(e);

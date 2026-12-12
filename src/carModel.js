@@ -104,9 +104,15 @@ export function buildCarModel(spec = { style: 'hatch', L: 3.5, W: 1.48, wheelRad
   const indMat = () => new THREE.MeshStandardMaterial({ color: 0x664400, emissive: 0x000000 });
   const ind = { left: [], right: [] };
   for (const [sx, zz, yy] of [[1, front - 0.02, st.head[0] - 0.02], [1, back + 0.0, st.tail[0] - 0.12], [-1, front - 0.02, st.head[0] - 0.02], [-1, back + 0.0, st.tail[0] - 0.12]]) {
-    const m = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.08, 0.06), indMat());
-    m.position.set(sx * (W / 2 - 0.04), yy, zz); root.add(m);
+    const m = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.1, 0.07), indMat());
+    m.position.set(sx * (W / 2 - 0.07), yy, zz); root.add(m);
     // car faces +z, so +x is the car's left side
+    (sx > 0 ? ind.left : ind.right).push(m);
+  }
+  // side repeaters on the front wings, seen from the chase camera and by other drivers
+  for (const sx of [1, -1]) {
+    const m = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.04, 0.1), indMat());
+    m.position.set(sx * (W / 2 + 0.005), st.sill + 0.28, mid + hb + R + 0.2); root.add(m);
     (sx > 0 ? ind.left : ind.right).push(m);
   }
   root.userData.indicators = ind;
@@ -135,39 +141,76 @@ export function buildCarModel(spec = { style: 'hatch', L: 3.5, W: 1.48, wheelRad
   root.userData.paint = paint; root.userData.glass = glass;
 
   // ---- cockpit (only visible in the driver's view) ----
+  // Kept light for phones: a handful of simple shapes and one small canvas for the gauges.
   const cockpit = new THREE.Group();
-  const dashMat = new THREE.MeshLambertMaterial({ color: 0x2b2b2e });
+  const dashMat = new THREE.MeshLambertMaterial({ color: 0x26282c });
+  const trimMat = new THREE.MeshLambertMaterial({ color: 0x5f594f });
+  const pillarMat = new THREE.MeshLambertMaterial({ color: 0x6b665d });
+  const wheelMat = new THREE.MeshStandardMaterial({ color: 0x1c1c1f, roughness: 0.55 });
   const cw = W - 0.14, cz = cowl[0];
-  const dash = new THREE.Mesh(new THREE.BoxGeometry(cw, 0.22, 0.45), dashMat);
-  dash.position.set(0, belt + 0.03, cz - 0.2); cockpit.add(dash);
+  const dash = new THREE.Mesh(new THREE.BoxGeometry(cw, 0.1, 0.5), dashMat);
+  dash.position.set(0, belt - 0.01, cz - 0.22); cockpit.add(dash);
+  const lip = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.055, cw, 12).rotateZ(Math.PI / 2), dashMat);
+  lip.position.set(0, belt - 0.03, cz - 0.47); cockpit.add(lip);
+  const lower = new THREE.Mesh(new THREE.BoxGeometry(cw, 0.24, 0.05), trimMat);
+  lower.position.set(0, belt - 0.2, cz - 0.49); cockpit.add(lower);
+  // A-pillars: slim, right at the edges of the windscreen
   const pl = Math.hypot(cowl[0] - rf[0], rf[1] - cowl[1]);
-  const pillarL = new THREE.Mesh(new THREE.BoxGeometry(0.05, pl, 0.06), dashMat);
-  pillarL.position.set(cw / 2 - 0.03, (cowl[1] + rf[1]) / 2, (cowl[0] + rf[0]) / 2); pillarL.rotation.x = -Math.atan2(cowl[0] - rf[0], rf[1] - cowl[1]); cockpit.add(pillarL);
-  const pillarR = pillarL.clone(); pillarR.position.x = -(cw / 2 - 0.03); cockpit.add(pillarR);
-  const roof = new THREE.Mesh(new THREE.BoxGeometry(cw, 0.05, Math.max(0.6, rf[0] - rr[0])), new THREE.MeshLambertMaterial({ color: 0x9a968e }));
+  const pillarL = new THREE.Mesh(new THREE.BoxGeometry(0.035, pl, 0.05), pillarMat);
+  pillarL.position.set(cw / 2 + 0.03, (cowl[1] + rf[1]) / 2, (cowl[0] + rf[0]) / 2); pillarL.rotation.x = -Math.atan2(cowl[0] - rf[0], rf[1] - cowl[1]); cockpit.add(pillarL);
+  const pillarR = pillarL.clone(); pillarR.position.x = -(cw / 2 + 0.03); cockpit.add(pillarR);
+  const roof = new THREE.Mesh(new THREE.BoxGeometry(cw, 0.05, Math.max(0.6, rf[0] - rr[0])), new THREE.MeshLambertMaterial({ color: 0xb8b2a6 }));
   roof.position.set(0, (rf[1] + rr[1]) / 2 + 0.17 - 0.05 * (ky), (rf[0] + rr[0]) / 2); cockpit.add(roof);
   // steering wheel on the RIGHT (car's -x side)
   const drvX = -(W / 2 - 0.38);
-  const wheelGroup = new THREE.Group(); wheelGroup.position.set(drvX, belt + 0.06, cz - 0.42); wheelGroup.rotation.x = -0.45;
-  const rim = new THREE.Mesh(new THREE.TorusGeometry(0.18, 0.022, 8, 24), dark); wheelGroup.add(rim);
-  const spoke = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.03, 0.02), dark); wheelGroup.add(spoke);
-  const spoke2 = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.17, 0.02), dark); spoke2.position.y = -0.08; wheelGroup.add(spoke2);
+  // instrument binnacle with lit dials and the two green indicator arrows
+  const hood = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.2, 0.16, 14, 1, false, -Math.PI / 2, Math.PI).rotateZ(Math.PI / 2).rotateY(Math.PI / 2), dashMat);
+  hood.scale.set(1, 0.45, 1); hood.position.set(drvX, belt + 0.02, cz - 0.3); cockpit.add(hood);
+  const face = new THREE.Mesh(new THREE.PlaneGeometry(0.34, 0.11), new THREE.MeshBasicMaterial({ map: gaugeTexture() }));
+  face.rotation.set(-0.25, Math.PI, 0); face.position.set(drvX, belt + 0.075, cz - 0.38); cockpit.add(face);
+  const arrowGeo = new THREE.CircleGeometry(0.014, 3);
+  const dashInd = {};
+  for (const [side, sx, rot] of [['left', 1, Math.PI / 2], ['right', -1, -Math.PI / 2]]) {
+    const m = new THREE.Mesh(arrowGeo, new THREE.MeshBasicMaterial({ color: 0x14301c }));
+    // face the driver: after the PI turn about y, +x on screen is the car's -x (right) side
+    m.rotation.set(-0.25, Math.PI, rot); m.position.set(drvX + sx * 0.035, belt + 0.12, cz - 0.385); cockpit.add(m);
+    dashInd[side] = m;
+  }
+  const wheelGroup = new THREE.Group(); wheelGroup.position.set(drvX, belt + 0.0, cz - 0.46); wheelGroup.rotation.x = -0.42;
+  const rim = new THREE.Mesh(new THREE.TorusGeometry(0.185, 0.024, 10, 32), wheelMat); wheelGroup.add(rim);
+  const hub = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.07, 0.05, 16).rotateX(Math.PI / 2), wheelMat); wheelGroup.add(hub);
+  const badge = new THREE.Mesh(new THREE.CircleGeometry(0.018, 12), chrome); badge.position.z = -0.027; badge.rotation.y = Math.PI; wheelGroup.add(badge);
+  for (const a of [0, Math.PI, -Math.PI / 2]) {
+    const sp = new THREE.Mesh(new THREE.BoxGeometry(0.13, 0.03, 0.015), wheelMat);
+    sp.position.set(Math.cos(a) * 0.12, Math.sin(a) * 0.12, 0); sp.rotation.z = a; wheelGroup.add(sp);
+  }
   cockpit.add(wheelGroup);
+  const column = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.045, 0.26, 10), dashMat);
+  column.rotation.x = Math.PI / 2 - 0.42; column.position.set(drvX, belt - 0.06, cz - 0.34); cockpit.add(column);
+  // indicator stalk on the right of the column: flicks up for right, down for left (RHD cars)
+  const stalk = new THREE.Group(); stalk.position.set(drvX - 0.05, belt - 0.05, cz - 0.38);
+  const stalkBar = new THREE.Mesh(new THREE.CylinderGeometry(0.008, 0.01, 0.14, 6).rotateZ(Math.PI / 2), wheelMat); stalkBar.position.x = -0.07; stalk.add(stalkBar);
+  cockpit.add(stalk);
   // gear lever on the driver's left (car's centre)
   const lever = new THREE.Group(); lever.position.set(-0.02, belt - 0.19, cz - 0.57);
   const stick = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.015, 0.25, 6), dark); stick.position.y = 0.12; lever.add(stick);
   const knob = new THREE.Mesh(new THREE.SphereGeometry(0.035, 10, 8), dark); knob.position.y = 0.25; lever.add(knob);
   cockpit.add(lever);
   // rear-view mirror
-  const mirror = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.07, 0.02), dark);
-  mirror.position.set(0, rf[1] - 0.09, rf[0] + 0.14); cockpit.add(mirror);
-  root.userData.eye = { x: drvX, y: belt + 0.33, z: cz - 1.0 };
+  const mirror = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.055, 0.02), dark);
+  mirror.position.set(0, rf[1] + 0.0, rf[0] + 0.24); cockpit.add(mirror);
+  const glassM = new THREE.Mesh(new THREE.PlaneGeometry(0.18, 0.04), new THREE.MeshBasicMaterial({ color: 0x8c9aa3 }));
+  glassM.rotation.y = Math.PI; glassM.position.set(0, rf[1] + 0.0, rf[0] + 0.229); cockpit.add(glassM);
+  root.userData.dashInd = dashInd; root.userData.stalk = stalk;
+  root.userData.eye = { x: drvX, y: belt + 0.31, z: cz - 0.86 };
   cockpit.visible = false;
   root.add(cockpit);
   root.userData.cockpit = cockpit;
   root.userData.steeringWheel = wheelGroup;
   root.userData.lever = lever;
   root.userData.exterior = [body, ws, rw, ...side, grille, bump];
+  // from the driver's seat the bonnet stays visible (its outer faces point up); only the glass is hidden
+  root.userData.cockpitHide = [ws, rw, ...side];
   root.userData.spec = spec;
   // lamps, grille, plates and indicators move with a crumpled nose or tail
   const fr = [], rr2 = [];
@@ -189,11 +232,14 @@ export function updateCarModel(model, car, t, lights) {
   model.userData.steeringWheel.rotation.z = -car.steerAngle * 7; // 7:1 steering ratio, CCW for a left turn
   const [lx, lz] = LEVER[car.transmission === 'auto' ? 0 : car.gear] || [0, 0];
   model.userData.lever.rotation.set(lz * 4, 0, -lx * 4);
-  const blink = Math.floor(t * 2.6) % 2 === 0;
+  const blink = lights.blink ?? Math.floor(t * 3) % 2 === 0;
   for (const side of ['left', 'right']) {
     const on = (lights.indicator === side || lights.hazard) && blink;
-    for (const m of model.userData.indicators[side]) { m.material.color.setHex(on ? 0xffa500 : 0x664400); m.material.emissive.setHex(on ? 0xff8800 : 0x000000); }
+    for (const m of model.userData.indicators[side]) { m.material.color.setHex(on ? 0xffb020 : 0x664400); m.material.emissive.setHex(on ? 0xff9000 : 0x000000); m.material.emissiveIntensity = on ? 2.2 : 0; }
+    if (model.userData.dashInd) model.userData.dashInd[side].material.color.setHex(on ? 0x3dff6e : 0x14301c);
   }
+  // stalk: right indicator = up, left = down (right-hand drive)
+  if (model.userData.stalk) model.userData.stalk.rotation.z = lights.indicator === 'right' ? -0.22 : lights.indicator === 'left' ? 0.22 : 0;
   for (const k of ['tailL', 'tailR']) model.userData[k].material.emissive.setHex(lights.brake ? 0xff1010 : 0x200000);
 }
 
@@ -244,4 +290,20 @@ function crackedGlass(base) {
   const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace;
   cracked = base.clone(); cracked.map = t; cracked.opacity = 0.9;
   return cracked;
+}
+
+// Small lit gauge face for the cockpit binnacle: speedo and rev counter (static, the HUD shows live values).
+let gaugeTex = null;
+function gaugeTexture() {
+  if (gaugeTex) return gaugeTex;
+  const c = document.createElement('canvas'); c.width = 256; c.height = 84; const x = c.getContext('2d');
+  x.fillStyle = '#0b0d10'; x.fillRect(0, 0, 256, 84);
+  for (const cx of [64, 192]) {
+    x.strokeStyle = '#d8e6f0'; x.lineWidth = 2; x.beginPath(); x.arc(cx, 46, 34, Math.PI * 0.8, Math.PI * 2.2); x.stroke();
+    for (let k = 0; k <= 8; k++) { const a = Math.PI * 0.8 + k * Math.PI * 1.4 / 8; x.beginPath(); x.moveTo(cx + Math.cos(a) * 28, 46 + Math.sin(a) * 28); x.lineTo(cx + Math.cos(a) * 34, 46 + Math.sin(a) * 34); x.stroke(); }
+    x.strokeStyle = '#ff7a2a'; x.lineWidth = 3; x.beginPath(); x.moveTo(cx, 46); x.lineTo(cx - 22, 58); x.stroke();
+  }
+  x.fillStyle = '#9fb3c2'; x.font = 'bold 10px sans-serif'; x.textAlign = 'center'; x.fillText('km/h', 64, 76); x.fillText('x1000', 192, 76);
+  gaugeTex = new THREE.CanvasTexture(c); gaugeTex.colorSpace = THREE.SRGBColorSpace;
+  return gaugeTex;
 }
