@@ -1,9 +1,11 @@
 import * as THREE from 'three';
 import { Sky } from 'three/examples/jsm/objects/Sky.js';
-import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
-import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
-import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
-import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
+import { Post } from './gfx/post.js';
+import { GFX } from './gfx/enhance.js';
+import { PlanarReflection } from './gfx/reflect.js';
+import { Particles } from './gfx/particles.js';
+import { cloudDome, loadHDRI, hdriRotation } from './gfx/sky.js';
+import { lampBeams, headBeams } from './gfx/volumetric.js';
 import { Atmosphere } from './atmosphere.js';
 import { RoadGraph, sampleAt } from './roadgraph.js';
 import { Traffic } from './traffic.js';
@@ -28,10 +30,10 @@ const isTouch = matchMedia('(pointer: coarse)').matches || 'ontouchstart' in win
 document.body.classList.toggle('is-touch', isTouch);
 
 const loadSaved = () => { try { return JSON.parse(localStorage.getItem('md-settings') || '{}'); } catch { return {}; } };
-// ---- graphics quality (High on laptops, Low on phones; changeable in the menu) ----
+// ---- graphics quality (Low on phones, High on laptops, Ultra for strong PCs; changeable in the menu) ----
 const savedQ = loadSaved().quality;
-const quality = savedQ || (isTouch ? 'low' : 'high');
-const HQ = quality === 'high';
+const quality = ['low', 'high', 'ultra'].includes(savedQ) ? savedQ : (isTouch ? 'low' : 'high');
+const HQ = quality !== 'low', ULTRA = quality === 'ultra';
 
 // ---- renderer / scene ----
 const renderer = new THREE.WebGLRenderer({ antialias: HQ, powerPreference: 'high-performance' });
@@ -40,7 +42,8 @@ renderer.setSize(innerWidth, innerHeight);
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure = 0.72;
 renderer.shadowMap.enabled = true;
-renderer.shadowMap.type = HQ ? THREE.PCFSoftShadowMap : THREE.PCFShadowMap;
+// soft shadows: filtered PCF on Low/High, variance shadow maps with a wide blur on Ultra
+renderer.shadowMap.type = ULTRA ? THREE.VSMShadowMap : THREE.PCFShadowMap;
 document.getElementById('view').appendChild(renderer.domElement);
 
 const scene = new THREE.Scene();
@@ -52,10 +55,16 @@ su.turbidity.value = 7; su.rayleigh.value = 1.6; su.mieCoefficient.value = 0.008
 const sunDir = new THREE.Vector3().setFromSphericalCoords(1, THREE.MathUtils.degToRad(52), THREE.MathUtils.degToRad(215));
 su.sunPosition.value.copy(sunDir);
 scene.add(sky);
-// Image-based lighting from the sky, so paint, glass and buildings pick up its colour
+// procedural clouds (and stars at night) over the physical sky
+const clouds = cloudDome(!HQ); clouds.material.uniforms.uSun.value.copy(sunDir); scene.add(clouds);
+// Image-based lighting from the sky (high dynamic range), so paint, glass and buildings pick up its colour
 const pmrem = new THREE.PMREMGenerator(renderer);
-const envScene = new THREE.Scene(); const skyCopy = sky.clone(); envScene.add(skyCopy);
+const envScene = new THREE.Scene(); const skyCopy = sky.clone(); envScene.add(skyCopy, new THREE.Mesh(clouds.geometry, clouds.material));
 scene.environment = pmrem.fromScene(envScene, 0.02).texture;
+const skyEnv = scene.environment;
+// a real HDRI sky photo replaces the procedural one on clear days, once it has downloaded
+let hdri = null;
+loadHDRI(renderer, ULTRA ? '2k' : '1k', h => { if (!h) return; hdri = h; hdri.rot = hdriRotation(h.sunDir, sunDir); if (worldReady) applyAtmos(); });
 scene.environmentIntensity = 0.2;
 scene.fog = new THREE.Fog(0xd6d0c2, 180, HQ ? 750 : 450);
 
@@ -63,7 +72,8 @@ const hemi = new THREE.HemisphereLight(0xf3ece0, 0x6a5a45, 0.45);
 scene.add(hemi);
 const sun = new THREE.DirectionalLight(0xffdcae, 3.2);
 sun.castShadow = true;
-sun.shadow.mapSize.set(HQ ? 4096 : 1024, HQ ? 4096 : 1024);
+sun.shadow.mapSize.set(ULTRA ? 4096 : HQ ? 2048 : 1024, ULTRA ? 4096 : HQ ? 2048 : 1024);
+sun.shadow.radius = ULTRA ? 7 : HQ ? 3 : 1; sun.shadow.blurSamples = 16;
 const SH = HQ ? 110 : 60;
 Object.assign(sun.shadow.camera, { left: -SH, right: SH, top: SH, bottom: -SH, near: 1, far: 900 });
 sun.shadow.bias = -0.0004; sun.shadow.normalBias = 0.6;
@@ -77,22 +87,24 @@ function followSun(x, z) {
 }
 
 const camera = new THREE.PerspectiveCamera(60, innerWidth / innerHeight, 0.05, 6000);
-// Post-processing glow (laptops only)
-let composer = null, bloom = null;
-if (HQ) {
-  composer = new EffectComposer(renderer);
-  composer.addPass(new RenderPass(scene, camera));
-  bloom = new UnrealBloomPass(new THREE.Vector2(innerWidth, innerHeight), 0.12, 0.5, 0.92);
-  composer.addPass(bloom);
-  composer.addPass(new OutputPass());
-}
+// Screen effects: colour grade on every level; sun shafts and bloom from High; AO and motion blur on Ultra
+const post = new Post(renderer, scene, camera, quality);
+const bloom = post.bloom || null;
 addEventListener('resize', () => {
   renderer.setSize(innerWidth, innerHeight);
-  if (composer) composer.setSize(innerWidth, innerHeight);
+  post.setSize(innerWidth, innerHeight);
+  if (reflection) reflection.setSize(innerWidth, innerHeight);
   camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix();
 });
 
-const map = new CityMap(FORT, scene, { mobile: isTouch });
+const map = new CityMap(FORT, scene, { mobile: isTouch, tier: quality });
+// planar reflections on the road: always on Ultra, in the rain on High
+const reflection = HQ ? new PlanarReflection(renderer, scene, { scale: ULTRA ? 0.5 : 0.33, hide: map.roadMeshes }) : null;
+// volumetric light cones under the street lamps
+const lampLight = lampBeams(map);
+// particles: smoke, dust, spray (normal blending) and sparks (glowing)
+const fx = new Particles(scene, ULTRA ? 4000 : HQ ? 1800 : 600), sparks = new Particles(scene, ULTRA ? 600 : 250, true);
+let headLight = null;
 // ---- your cars (saved progress) ----
 const progress = new Progress(loadSaved().money);
 let testDrive = null; // { model, color, t, cond }
@@ -108,6 +120,7 @@ function setModel() {
   scene.add(model);
   if (worldReady && cubeRT) for (const m of [model.userData.paint, model.userData.glass]) m.envMap = cubeRT.texture;
   if (worldReady) atmos.setModel(model);
+  headLight = headBeams(model, spec);
   applyDamageLook(model, e.cond.damage);
 }
 setModel();
@@ -318,7 +331,88 @@ qualSel.value = quality;
 qualSel.onchange = () => { settings.quality = qualSel.value; save(); location.reload(); };
 const timeSel = document.getElementById('opt-time'), wxSel = document.getElementById('opt-weather');
 timeSel.value = settings.time; wxSel.value = settings.weather;
-const applyAtmos = () => { applyDensity(); atmos.apply(settings.time, settings.weather); sound.setRain && sound.setRain(settings.weather === 'rain'); };
+const applyAtmos = () => { applyDensity(); atmos.apply(settings.time, settings.weather); applyLook(); sound.setRain && sound.setRain(settings.weather === 'rain'); };
+// time of day / weather for the new graphics: sky, wetness, reflections, sun shafts, light cones, colour grade
+const look = { wet: 0, reflect: 0, lampBeam: 0, headBeam: 0, rays: 0 };
+function applyLook() {
+  const night = settings.time === 'night', wet = settings.weather === 'rain', rush = settings.time === 'rush';
+  const cu = clouds.material.uniforms;
+  cu.uCover.value = wet ? 0.97 : rush ? 0.3 : 0.42; cu.uDark.value = wet ? 0.75 : 0; cu.uNight.value = night ? 1 : 0;
+  // the HDRI photo is used on clear days; rain and night keep the procedural sky
+  const useHdri = hdri && !night && !wet;
+  if (useHdri) {
+    scene.background = hdri.texture; scene.environment = hdri.envMap;
+    scene.backgroundRotation.set(0, hdri.rot, 0); scene.environmentRotation.set(0, hdri.rot, 0);
+    scene.backgroundIntensity = rush ? 0.85 : 1; scene.environmentIntensity = rush ? 0.3 : 0.38;
+    sky.visible = false; clouds.visible = false;
+  } else {
+    scene.backgroundRotation.set(0, 0, 0); scene.environmentRotation.set(0, 0, 0); scene.backgroundIntensity = 1;
+    if (!night) scene.environment = skyEnv;
+    clouds.visible = true;
+  }
+  look.wet = wet ? 1 : 0;
+  look.reflect = !reflection ? 0 : wet ? 0.95 : (ULTRA ? (night ? 0.45 : 0.3) : 0);
+  look.lampBeam = night ? (wet ? 0.16 : 0.08) : (wet ? 0.03 : 0);
+  look.headBeam = night ? (wet ? 0.12 : 0.05) : (wet ? 0.04 : 0);
+  look.rays = night || wet ? 0 : rush ? 1.4 : 0.9;
+  post.setGrade(night ? 'night' : wet ? 'rain' : rush ? 'rush' : 'day');
+  if (bloom && !night) { bloom.enabled = ULTRA; bloom.strength = 0.18; bloom.threshold = 0.95; }
+  fx.uLight.value = night ? 0.35 : wet ? 0.7 : 1;
+}
+
+// ---- particles: exhaust, tyre smoke, dust, rain splashes and spray, crash sparks ----
+let fxPrevHeading = 0, exhaustAcc = 0;
+const rnd = (a = 1) => (Math.random() - 0.5) * a;
+function emitParticles(dt, ctl) {
+  const [fx_, fz_] = car.forward, L = car.spec.L || 3.5, W = car.spec.W || 1.5, sp = Math.abs(car.v);
+  const lx = fz_, lz = -fx_; // car's left
+  const at = (side, along) => [car.x + lx * side + fx_ * along, car.z + lz * side + fz_ * along];
+  const rate = HQ ? 1 : 0.4;
+  // exhaust from the tailpipe (right rear on most cars here), thicker on a cold start and with a diesel
+  if (car.running) {
+    exhaustAcc += dt * (4 + ctl.throttle * 30) * (car.spec.sound && car.spec.sound.diesel ? 1.8 : 1) * rate;
+    while (exhaustAcc > 1) { exhaustAcc--; const [x, z] = at(-W * 0.3, -L / 2 - 0.1); fx.emit('exhaust', x, 0.32, z, -fx_ * 1.5 + rnd(0.4) + car.v * fx_ * 0.6, 0.3 + Math.random() * 0.3, -fz_ * 1.5 + rnd(0.4) + car.v * fz_ * 0.6, 0.18, 1.2 + Math.random()); }
+  }
+  // tyre smoke: wheelspin, locked-up braking, or sliding sideways
+  let dh = car.heading - fxPrevHeading; while (dh > Math.PI) dh -= 2 * Math.PI; while (dh < -Math.PI) dh += 2 * Math.PI;
+  fxPrevHeading = car.heading;
+  const latAcc = Math.abs(dh / Math.max(dt, 1e-3) * car.v);
+  const slide = latAcc > (car.spec.grip || 1) * 9.81 * 0.85 && sp > 6;
+  const lock = ctl.brake > 0.85 && sp > 10 && settings.weather !== 'rain';
+  if ((car.wheelspin && sp < 25) || slide || lock) {
+    const n = Math.ceil(3 * rate);
+    for (let i = 0; i < n; i++) for (const side of [W / 2 - 0.2, -(W / 2 - 0.2)]) {
+      const [x, z] = at(side, car.wheelspin ? -L * 0.3 : L * 0.3 * (lock ? 1 : -1));
+      fx.emit('smoke', x + rnd(0.3), 0.25, z + rnd(0.3), rnd(1) + car.v * fx_ * 0.3, 0.4 + Math.random() * 0.6, rnd(1) + car.v * fz_ * 0.3, 0.5, 1.5 + Math.random() * 1.5);
+    }
+  }
+  // dust when driving on bare ground
+  if (sp > 4 && !map.onRoad(car.x, car.z, 2) && Math.random() < rate) for (const side of [W / 2, -W / 2]) {
+    const [x, z] = at(side, -L * 0.35); fx.emit('dust', x, 0.2, z, rnd(1.5) - fx_ * sp * 0.15, 0.6 + Math.random(), rnd(1.5) - fz_ * sp * 0.15, 0.5, 1.6 + Math.random());
+  }
+  if (settings.weather === 'rain') {
+    // raindrops splashing on the ground around the camera
+    const nSplash = Math.round((ULTRA ? 40 : HQ ? 22 : 8) * dt * 60);
+    for (let i = 0; i < nSplash; i++) {
+      const a = Math.random() * Math.PI * 2, d = 2 + Math.random() * 22;
+      fx.emit('splash', camera.position.x + Math.cos(a) * d, 0.14, camera.position.z + Math.sin(a) * d, rnd(0.8), 1 + Math.random() * 1.5, rnd(0.8), 0.06, 0.25);
+    }
+    // spray thrown up by tyres
+    const spray = (x, z, hx, hz, v) => { if (v > 6 && Math.random() < rate) fx.emit('spray', x + rnd(0.6), 0.25, z + rnd(0.6), -hx * v * 0.25 + rnd(1), 0.8 + Math.random(), -hz * v * 0.25 + rnd(1), 0.4, 0.9); };
+    for (const side of [W / 2 - 0.2, -(W / 2 - 0.2)]) { const [x, z] = at(side, -L * 0.35); spray(x, z, fx_, fz_, sp); }
+    for (const v of traffic.list) { const dx = v.x - camera.position.x, dz = v.z - camera.position.z; if (dx * dx + dz * dz < 2500) spray(v.x - Math.sin(v.heading) * v.T.len * 0.4, v.z - Math.cos(v.heading) * v.T.len * 0.4, Math.sin(v.heading), Math.cos(v.heading), v.v); }
+  }
+}
+function crashParticles(e) {
+  const [fx_, fz_] = car.forward, L = car.spec.L || 3.5, side = e.along || 0;
+  const x = car.x + fx_ * L / 2 * Math.sign(side || 1), z = car.z + fz_ * L / 2 * Math.sign(side || 1);
+  const n = Math.min(80, Math.round(e.impact * (HQ ? 8 : 3)));
+  for (let i = 0; i < n; i++) {
+    sparks.emit('spark', x + rnd(1), 0.5 + Math.random() * 0.4, z + rnd(1), rnd(6), 1 + Math.random() * 4, rnd(6), 0.08, 0.4 + Math.random() * 0.6);
+    if (i % 3 === 0) fx.emit('debris', x + rnd(1), 0.6, z + rnd(1), rnd(4), 1 + Math.random() * 3, rnd(4), 0.07, 2.5);
+  }
+  for (let i = 0; i < n / 4; i++) fx.emit('smoke', x + rnd(1), 0.6, z + rnd(1), rnd(1), 0.5, rnd(1), 0.6, 2);
+}
 timeSel.onchange = () => { settings.time = timeSel.value; save(); applyAtmos(); };
 wxSel.onchange = () => { settings.weather = wxSel.value; save(); applyAtmos(); };
 applyAtmos();
@@ -500,6 +594,7 @@ function streetLife(dt) {
 }
 
 // ---- main loop ----
+let frameNo = 0;
 let last = performance.now(), t = 0, prevHeading = car.heading, squealT = 0, blinkStart = performance.now();
 const el = { job: document.getElementById('job'), prompt: document.getElementById('prompt') };
 el.prompt.addEventListener('click', () => input.actions.push('garage'));
@@ -558,6 +653,7 @@ function frame(now) {
     sound.event(e);
     if (e.type === 'stall') { rules.onStall(); COND.onCrank(cond); }
     if (e.type === 'crash') {
+      if (e.impact > 2.5) crashParticles(e);
       rules.onCrash(e.impact); crashes.push(e.impact);
       const parts = COND.crashDamage(cond, e);
       if (parts.length) {
@@ -628,7 +724,19 @@ function frame(now) {
   const headLevel = lights.head ? Math.max(0, 1 - (cond.damage.headlights || 0)) : 0;
   atmos.update(dt, camera, headLevel);
   updateReflections();
-  if (composer) composer.render(); else renderer.render(scene, camera);
+  // ---- graphics: wetness fades in and out, light cones, particles, reflections, screen effects ----
+  GFX.uTime.value = t; clouds.material.uniforms.uTime.value = t;
+  GFX.uWet.value += (look.wet - GFX.uWet.value) * Math.min(1, dt * 0.5);
+  GFX.uReflect.value = look.reflect * Math.max(0.35, GFX.uWet.value);
+  lampLight.group.visible = look.lampBeam > 0; lampLight.mat.uniforms.uStrength.value = look.lampBeam; lampLight.mat.uniforms.uTime.value = t;
+  if (headLight) { headLight.group.visible = look.headBeam > 0 && headLevel > 0 && camMode !== 'cockpit'; headLight.mat.uniforms.uStrength.value = look.headBeam * headLevel; }
+  if (!paused) emitParticles(dt, ctl);
+  fx.update(paused ? 0 : dt); sparks.update(paused ? 0 : dt);
+  post.raysOn = look.rays;
+  post.sunDir.copy(sunDir);
+  if (reflection && GFX.uReflect.value > 0.02 && (ULTRA || (frameNo & 1) === 0)) { camera.updateMatrixWorld(); reflection.update(camera); }
+  frameNo++;
+  post.render(dt, t);
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);

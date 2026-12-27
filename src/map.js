@@ -1,6 +1,8 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import * as TX from './textures.js';
+import * as SF from './gfx/surfaces.js';
+import { enhance } from './gfx/enhance.js';
 import { SegIndex } from './spatial.js';
 
 // Seeded random so the city looks the same every time.
@@ -50,8 +52,10 @@ function ribbon(pts, width, y, offset = 0) {
 }
 
 export class CityMap {
-  constructor(data, scene, { mobile = false } = {}) {
+  constructor(data, scene, { mobile = false, tier = 'high' } = {}) {
     this.data = data;
+    this.tier = tier; this.texSize = tier === 'ultra' ? 1024 : tier === 'high' ? 512 : 256;
+    this.roadMeshes = []; // road surfaces, hidden while the planar reflection is drawn
     this.walls = [];       // collision segments [ax, az, bx, bz]
     this.circles = [];     // collision circles [x, z, r]
     this.mats = {};
@@ -85,8 +89,8 @@ export class CityMap {
     const W = b.maxX - b.minX + 1600, D = b.maxZ - b.minZ + 1600;
     const g = new THREE.PlaneGeometry(W, D);
     g.rotateX(-Math.PI / 2);
-    const t = TX.ground(); t.repeat.set(W / 6, D / 6);
-    const m = new THREE.Mesh(g, new THREE.MeshStandardMaterial({ map: t, roughness: 1 }));
+    const gs = SF.setRepeat(SF.ground(this.texSize), W / 6, D / 6);
+    const m = new THREE.Mesh(g, this.groundMat(gs));
     m.position.set((b.minX + b.maxX) / 2, 0, (b.minZ + b.maxZ) / 2);
     m.receiveShadow = true;
     this.group.add(m);
@@ -115,6 +119,10 @@ export class CityMap {
   cullChunks(x, z) {
     const R = this.viewDist + 250;
     for (const m of this.chunks || []) { const bs = m.geometry.boundingSphere; m.visible = Math.hypot(bs.center.x - x, bs.center.z - z) - bs.radius < R; }
+  }
+
+  groundMat(gs) {
+    return enhance(new THREE.MeshStandardMaterial({ map: gs.map, normalMap: gs.normal, roughnessMap: gs.rough, roughness: 1 }), { macro: [0.015, 0.22], puddles: true });
   }
 
   buildGroundAndSea() {
@@ -148,8 +156,7 @@ export class CityMap {
     g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
     g.setAttribute('uv', new THREE.Float32BufferAttribute(uv.map(v => v / 6), 2));
     g.computeVertexNormals();
-    const t = TX.ground();
-    const m = new THREE.Mesh(g, new THREE.MeshStandardMaterial({ map: t, roughness: 1 }));
+    const m = new THREE.Mesh(g, this.groundMat(SF.ground(this.texSize)));
     m.receiveShadow = true; this.group.add(m);
     // sea wall along the coast so cars can't drive into the water
     // (split into short pieces, leaving gaps where a road runs over the coastline: piers, docks, causeways)
@@ -180,16 +187,20 @@ export class CityMap {
       if (r.width >= 16) for (const o of [-r.width / 4, r.width / 4]) marks.push(ribbon(r.pts, 0.14, 0.13, o));
     }
     const add = (geos, mat) => this.chunked(geos, mat, m => { m.receiveShadow = true; });
-    const pt = TX.pavement(); pt.repeat.set(1 / 2, 1 / 2);
-    this.mats.pave = new THREE.MeshStandardMaterial({ map: pt, roughness: 0.95, polygonOffset: true, polygonOffsetFactor: 2, polygonOffsetUnits: 2 });
-    add(pave, this.mats.pave);
-    const at = TX.asphalt(); at.repeat.set(1 / 9, 1 / 9);
-    this.mats.asphalt = new THREE.MeshStandardMaterial({ map: at, roughness: 0.92, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 });
-    add(asphalt, this.mats.asphalt);
-    const kt = TX.kerb(); kt.repeat.set(1, 1 / 2);
-    add(kerbs, new THREE.MeshStandardMaterial({ map: kt, roughness: 0.8 }));
+    // procedural surface maps (colour + normal + roughness/puddles), see gfx/surfaces.js
+    const ps = SF.setRepeat(SF.pavement(this.texSize), 1 / 2, 1 / 2);
+    this.mats.pave = enhance(new THREE.MeshStandardMaterial({ map: ps.map, normalMap: ps.normal, roughnessMap: ps.rough, roughness: 1, normalScale: new THREE.Vector2(0.8, 0.8), polygonOffset: true, polygonOffsetFactor: 2, polygonOffsetUnits: 2 }),
+      { macro: [0.05, 0.12], puddles: true, reflect: true });
+    this.roadMeshes.push(...add(pave, this.mats.pave));
+    const as = SF.setRepeat(SF.asphalt(this.texSize), 1 / 9, 1 / 9);
+    this.mats.asphalt = enhance(new THREE.MeshStandardMaterial({ map: as.map, normalMap: as.normal, roughnessMap: as.rough, roughness: 1, normalScale: new THREE.Vector2(0.7, 0.7), polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 }),
+      { macro: [0.03, 0.16], puddles: true, reflect: true });
+    this.roadMeshes.push(...add(asphalt, this.mats.asphalt));
+    const ks = SF.setRepeat(SF.kerb(this.texSize), 1, 1 / 2);
+    this.roadMeshes.push(...add(kerbs, enhance(new THREE.MeshStandardMaterial({ map: ks.map, normalMap: ks.normal, roughnessMap: ks.rough, roughness: 1 }), { puddles: true })));
     const dt = TX.laneDash(); dt.repeat.set(1 / 0.18, 1 / 6);
-    add(marks, new THREE.MeshStandardMaterial({ map: dt, transparent: true, roughness: 0.7, alphaTest: 0.3, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 }));
+    this.mats.marks = enhance(new THREE.MeshStandardMaterial({ map: dt, transparent: true, roughness: 0.7, alphaTest: 0.3, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 }), { puddles: true });
+    this.roadMeshes.push(...add(marks, this.mats.marks));
   }
 
   // Zebra crossings near junctions, street lamps along main roads.
@@ -301,8 +312,8 @@ export class CityMap {
   }
 
   buildParks() {
-    const gt = TX.grass(); gt.repeat.set(1 / 8, 1 / 8);
-    const grass = new THREE.MeshStandardMaterial({ map: gt, roughness: 1 });
+    const gs = SF.setRepeat(SF.grass(this.texSize), 1 / 8, 1 / 8);
+    const grass = enhance(new THREE.MeshStandardMaterial({ map: gs.map, normalMap: gs.normal, roughnessMap: gs.rough, roughness: 1 }), { macro: [0.04, 0.25] });
     const trees = [];
     const rand = rng(7);
     for (const p of this.data.PARKS) {
@@ -351,8 +362,9 @@ export class CityMap {
       this.circles.push([x, z, 0.5]);
     }
     if (trunkG.length) {
-      this.chunked(trunkG.map(g => g.index ? g.toNonIndexed() : g), new THREE.MeshStandardMaterial({ color: 0x5a4632 }), m => { m.castShadow = true; });
-      this.chunked(crownG.map(g => g.index ? g.toNonIndexed() : g), new THREE.MeshStandardMaterial({ map: TX.leaves(), alphaTest: 0.5, side: THREE.DoubleSide, roughness: 0.85 }), m => { m.castShadow = true; });
+      this.chunked(trunkG.map(g => g.index ? g.toNonIndexed() : g), enhance(new THREE.MeshStandardMaterial({ color: 0x5a4632, roughness: 0.95 }), { macro: [0.8, 0.25] }), m => { m.castShadow = true; });
+      // leaves glow when the sun shines through them (subsurface scattering)
+      this.chunked(crownG.map(g => g.index ? g.toNonIndexed() : g), enhance(new THREE.MeshStandardMaterial({ map: TX.leaves(), alphaTest: 0.5, side: THREE.DoubleSide, roughness: 0.85 }), { sss: [0.9, 0xc8ff70], macro: [0.08, 0.2] }), m => { m.castShadow = true; });
     }
   }
 
@@ -360,10 +372,13 @@ export class CityMap {
   // a shop floor, upper floors with windows and balconies, a cornice, and rooftop water tanks.
   buildBuildings(mobile) {
     const sf = TX.shopfront(3), fc = TX.facade(5);
-    this.mats.shop = new THREE.MeshStandardMaterial({ vertexColors: true, map: sf.map, normalMap: sf.normal, emissiveMap: sf.emissive, emissive: 0x000000, roughness: 0.8 });
-    this.mats.facade = new THREE.MeshStandardMaterial({ vertexColors: true, map: fc.map, normalMap: fc.normal, emissiveMap: fc.emissive, emissive: 0x000000, roughness: 0.85 });
-    this.mats.trim = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9 });
-    this.mats.roof = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1 });
+    // roughness maps from the facade drawings: glass is glossy, plaster is matt
+    this.mats.shop = enhance(new THREE.MeshStandardMaterial({ vertexColors: true, map: sf.map, normalMap: sf.normal, emissiveMap: sf.emissive, roughnessMap: SF.roughFromCanvas(sf.map.image, 0.85, 0.15), roughness: 1, emissive: 0x000000 }),
+      { macro: [0.06, 0.1], groundAO: 0.45 });
+    this.mats.facade = enhance(new THREE.MeshStandardMaterial({ vertexColors: true, map: fc.map, normalMap: fc.normal, emissiveMap: fc.emissive, roughnessMap: SF.roughFromCanvas(fc.map.image, 0.9, 0.12), roughness: 1, emissive: 0x000000 }),
+      { macro: [0.04, 0.14], streaks: 0.35 });
+    this.mats.trim = enhance(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9 }), { macro: [0.1, 0.12], streaks: 0.25 });
+    this.mats.roof = enhance(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1 }), { macro: [0.05, 0.25] });
     this.mats.tank = new THREE.MeshStandardMaterial({ color: 0x1b1b1b, roughness: 0.6 });
     // Buildings are made in 240 m tiles around the car and removed when far away,
     // so the whole of South Mumbai fits in a phone's memory.

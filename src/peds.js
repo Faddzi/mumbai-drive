@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { enhance } from './gfx/enhance.js';
 
 // Pedestrians who cross at zebra crossings near the player.
 // They wait at the kerb for a gap, then walk across. Drivers (you and the AI) must stop for them.
@@ -13,7 +14,7 @@ function buildPerson(r) {
   const g = new THREE.Group();
   const mat = c => new THREE.MeshStandardMaterial({ color: c, roughness: 0.85 });
   const pick = a => a[Math.floor(r() * a.length)];
-  const legs = mat(pick(LEGS)), shirt = mat(pick(SHIRTS)), skin = mat(pick(SKIN));
+  const legs = mat(pick(LEGS)), shirt = mat(pick(SHIRTS)), skin = enhance(mat(pick(SKIN)), { sss: [0.45, 0xff5a3a] }); // light through skin
   const legGeo = new THREE.BoxGeometry(0.13, 0.82, 0.14).translate(0, -0.41, 0);
   const l = new THREE.Mesh(legGeo, legs), rr = new THREE.Mesh(legGeo, legs);
   l.position.set(0.09, 0.84, 0); rr.position.set(-0.09, 0.84, 0);

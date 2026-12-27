@@ -47,9 +47,12 @@ export class Atmosphere {
     if (m.lampHead) { m.lampHead.emissive.setHex(night ? 0xffd9a0 : 0x000000); m.lampHead.emissiveIntensity = 4; }
     if (this.map.lightPools) this.map.lightPools.visible = night;
     // wet roads are darker and shinier
-    m.asphalt.roughness = wet ? 0.28 : 0.92; m.asphalt.metalness = wet ? 0.15 : 0;
-    m.asphalt.color.setHex(wet ? 0x8a8a8a : 0xffffff);
-    m.pave.roughness = wet ? 0.45 : 0.95; m.pave.color.setHex(wet ? 0x9a9a9a : 0xffffff);
+    // (surfaces with procedural roughness maps get wet in their shader: see gfx/enhance.js "puddles")
+    if (!m.asphalt.userData.gfx) {
+      m.asphalt.roughness = wet ? 0.28 : 0.92; m.asphalt.metalness = wet ? 0.15 : 0;
+      m.asphalt.color.setHex(wet ? 0x8a8a8a : 0xffffff);
+      m.pave.roughness = wet ? 0.45 : 0.95; m.pave.color.setHex(wet ? 0x9a9a9a : 0xffffff);
+    }
     if (this.map.lightPools) this.map.lightPools.material.opacity = wet ? 0.8 : 0.55;
     this.rain.visible = wet;
     // strength of live reflections (only when the reflection camera is on)
